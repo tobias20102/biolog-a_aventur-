@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Bio Adventure - Dr. Celúlez</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;font-family:monospace;overflow:hidden}
+canvas{display:block;image-rendering:pixelated}
+#overlay{position:fixed;top:0;left:0;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,20,0.95);color:white;z-index:20;font-family:monospace}
+button.btn{pointer-events:all;margin-top:16px;padding:13px 34px;font-size:17px;font-family:monospace;background:#00cc77;color:#001a0d;border:none;border-radius:6px;cursor:pointer;font-weight:bold;letter-spacing:1px}
+button.btn:hover{background:#00ff99}
+button.btn.red{background:#cc2244;color:#fff}
+button.btn.red:hover{background:#ff3366}
+h1.title{font-size:34px;color:#00ff99;text-shadow:0 0 12px #00cc77;margin-bottom:8px;letter-spacing:2px}
+p.sub{color:#99ffcc;font-size:14px;text-align:center;max-width:520px;margin-top:6px;line-height:1.7}
+.keys{color:#66ffaa;font-size:13px;margin-top:10px;line-height:2;text-align:center}
+kbd{background:#003322;border:1px solid #00cc77;padding:2px 7px;border-radius:3px;color:#00ff99}
+#worldTitle{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);font-size:28px;color:#fff;font-family:monospace;font-weight:bold;text-align:center;pointer-events:none;z-index:15;opacity:0;transition:opacity 0.5s;text-shadow:0 0 20px #00cc77}
+</style>
+</head>
+<body>
+<canvas id="gc"></canvas>
+<div id="worldTitle"></div>
+<div id="overlay">
+  <div id="startScreen">
+    <h1 class="title">🔬 BIO ADVENTURE</h1>
+    <p class="sub">¡El Dr. Celúlez debe cruzar 3 mundos biológicos!<br>Bacterias, virus, tuberías y el Castillo del ADN te esperan.</p>
+    <p class="sub" style="color:#ffdd66;margin-top:6px">🌿 La Célula &nbsp;·&nbsp; 🧠 El Cuerpo &nbsp;·&nbsp; 🦕 La Evolución</p>
+    <div class="keys">
+      <kbd>←</kbd><kbd>→</kbd> Moverse &nbsp;|&nbsp; <kbd>↑</kbd> o <kbd>Espacio</kbd> Saltar<br>
+      Pisá enemigos desde arriba · Golpeá bloques ❓ desde abajo · Recolectá moléculas
+    </div>
+    <button class="btn" onclick="startGame()">¡INICIAR JUEGO!</button>
+  </div>
+  <div id="winScreen" style="display:none">
+    <h1 class="title">🏆 ¡VICTORIA CIENTÍFICA!</h1>
+    <p class="sub">¡El Dr. Celúlez conquistó los 3 reinos de la Biología!</p>
+    <p id="finalScore" style="color:#00ff99;font-size:24px;margin-top:14px;font-weight:bold"></p>
+    <button class="btn" onclick="startGame()">Jugar de nuevo</button>
+  </div>
+  <div id="loseScreen" style="display:none">
+    <h1 class="title" style="color:#ff4466">💀 GAME OVER</h1>
+    <p class="sub">Los patógenos vencieron al Dr. Celúlez...</p>
+    <p id="loseScore" style="color:#ffdd66;font-size:18px;margin-top:10px"></p>
+    <button class="btn" onclick="startGame()">Intentar de nuevo</button>
+    <button class="btn red" onclick="continueGame()" style="margin-top:8px">Continuar desde este mundo</button>
+  </div>
+</div>
+
+<script>
+const CV=document.getElementById('gc');
+const ctx=CV.getContext('2d');
+const W=800,H=480;
+CV.width=W;CV.height=H;
+
+const T=32;       // tile size
+const GRAV=0.55;  // gravity per frame
+const JUMP=-13;   // jump velocity
+const SPD=3.8;    // walk speed
+const MAX_VY=14;  // terminal velocity
+
+// ── WORLD THEMES ──────────────────────────────────────────────────────
+const WORLDS=[
+  {name:'🌿 Mundo 1: La Célula',   sky:['#0a1a30','#0d2a50'], ground:'#1a7a3c', groundTop:'#22aa55', brick:'#1a5e2a', brickLine:'#0d3a18', pipe:'#00cc44', pipeDark:'#007722', stone:'#2a6a3a', accent:'#00ff88', coin:'#ffee00', diff:1},
+  {name:'🧠 Mundo 2: El Cuerpo',   sky:['#1a0828','#2d0a44'], ground:'#7a1a7a', groundTop:'#aa22aa', brick:'#6a1060', brickLine:'#3a0838', pipe:'#cc44ff', pipeDark:'#7700cc', stone:'#5a1468', accent:'#ff88ff', coin:'#44ccff', diff:2},
+  {name:'🦕 Mundo 3: La Evolución',sky:['#1a1200','#2e2200'], ground:'#7a5200', groundTop:'#aa7a00', brick:'#6a4800', brickLine:'#3a2800', pipe:'#ffcc00', pipeDark:'#cc8800', stone:'#5a4400', accent:'#ffdd44', coin:'#ff8844', diff:3},
+];
+
+// ── ENEMY TYPES ──────────────────────────────────────────────────────
+const ETYPES=[
+  {name:'Bacteria', col:'#33dd44', r:12, spd:0.9,  pts:100, shape:'ellipse'},
+  {name:'Virus',    col:'#ff4488', r:11, spd:1.4,  pts:150, shape:'spike'},
+  {name:'Patógeno', col:'#ff7700', r:13, spd:0.7,  pts:200, shape:'star'},
+  {name:'Prión',    col:'#ff2222', r:11, spd:1.8,  pts:300, shape:'spike'},
+  {name:'Parásito', col:'#aaff22', r:13, spd:0.6,  pts:250, shape:'ellipse'},
+];
+
+// ── GAME STATE ────────────────────────────────────────────────────────
+let keys={}, gameState='menu', score=0, lives=3;
+let player, camX=0;
+let platforms=[], bricks=[], pipes=[], movPlats=[], enemies=[], coins=[], particles=[];
+let worldIndex=0, invTimer=0, rafId=null;
+
+// ═══════════════════════════════════════════════════════════════════════
+// MAP BUILDER
+// ═══════════════════════════════════════════════════════════════════════
+// Ground segs: [x1, x2, y] — y=14 is the ground row (tile coords from top)
+// Map is 120 tiles wide × 15 rows, each tile = 32px
+
+const GROUND_SEGS=[
+  // World 1 — gentle gaps
+  [
+    [0,12,14],[14,20,14],[22,28,14],[30,38,14],[40,46,14],
+    [48,54,14],[56,62,14],[64,70,14],[72,78,14],[80,86,14],
+    [88,94,14],[96,104,14],[106,120,14]
+  ],
+  // World 2 — medium gaps
+  [
+    [0,8,14],[11,16,14],[19,24,14],[27,32,14],[35,40,14],
+    [43,48,14],[51,56,14],[59,64,14],[67,72,14],[75,80,14],
+    [83,88,14],[91,96,14],[99,120,14]
+  ],
+  // World 3 — hard gaps
+  [
+    [0,6,14],[9,13,14],[16,19,14],[22,25,14],[28,31,14],
+    [34,37,14],[40,43,14],[46,49,14],[52,55,14],[58,62,14],
+    [65,69,14],[72,76,14],[79,84,14],[87,92,14],[95,105,14],
+    [107,120,14]
+  ]
+];
+
+// Floating platforms: {x, y, w} in tile coords — ALWAYS over or between ground segs
+const FLOAT_PLATS=[
+  // World 1
+  [
+    {x:3,y:11,w:3},{x:6,y:9,w:2},
+    {x:14,y:11,w:3},{x:17,y:9,w:2},{x:19,y:7,w:2},
+    {x:22,y:10,w:3},{x:25,y:8,w:2},
+    {x:30,y:11,w:3},{x:33,y:9,w:2},{x:35,y:7,w:2},
+    {x:40,y:10,w:3},{x:43,y:8,w:2},
+    {x:48,y:11,w:3},{x:51,y:9,w:2},{x:53,y:7,w:2},
+    {x:56,y:10,w:3},{x:59,y:8,w:2},
+    {x:64,y:11,w:3},{x:67,y:9,w:2},{x:69,y:7,w:2},
+    {x:72,y:10,w:3},{x:75,y:8,w:2},
+    {x:80,y:11,w:3},{x:83,y:9,w:2},{x:85,y:7,w:2},
+    {x:88,y:10,w:3},{x:91,y:8,w:2},
+    {x:96,y:11,w:3},{x:99,y:9,w:2},{x:101,y:7,w:2},
+    {x:108,y:11,w:2},{x:109,y:10,w:2},{x:110,y:9,w:2},{x:111,y:8,w:2},
+  ],
+  // World 2
+  [
+    {x:2,y:11,w:2},{x:4,y:9,w:2},{x:6,y:7,w:2},
+    {x:11,y:11,w:3},{x:14,y:9,w:2},{x:16,y:7,w:2},
+    {x:19,y:10,w:2},{x:21,y:8,w:2},
+    {x:27,y:11,w:3},{x:30,y:9,w:2},{x:32,y:7,w:2},
+    {x:35,y:10,w:2},{x:37,y:8,w:2},{x:39,y:6,w:2},
+    {x:43,y:11,w:3},{x:46,y:9,w:2},
+    {x:51,y:10,w:3},{x:54,y:8,w:2},{x:56,y:6,w:2},
+    {x:59,y:11,w:2},{x:61,y:9,w:2},{x:63,y:7,w:2},
+    {x:67,y:10,w:2},{x:69,y:8,w:2},
+    {x:75,y:11,w:3},{x:78,y:9,w:2},{x:80,y:7,w:2},
+    {x:83,y:10,w:2},{x:85,y:8,w:2},
+    {x:91,y:11,w:3},{x:94,y:9,w:2},{x:96,y:7,w:2},
+    {x:101,y:11,w:2},{x:102,y:10,w:2},{x:103,y:9,w:2},{x:104,y:8,w:2},
+  ],
+  // World 3
+  [
+    {x:1,y:11,w:2},{x:3,y:9,w:2},{x:5,y:7,w:2},
+    {x:9,y:11,w:2},{x:11,y:9,w:2},
+    {x:16,y:10,w:2},{x:18,y:8,w:2},
+    {x:22,y:11,w:2},{x:24,y:9,w:2},{x:26,y:7,w:2},
+    {x:28,y:10,w:2},{x:30,y:8,w:2},
+    {x:34,y:11,w:2},{x:36,y:9,w:2},
+    {x:40,y:10,w:2},{x:42,y:8,w:2},{x:44,y:6,w:2},
+    {x:46,y:10,w:2},{x:48,y:8,w:2},
+    {x:52,y:11,w:2},{x:54,y:9,w:2},{x:56,y:7,w:2},
+    {x:58,y:10,w:2},{x:60,y:8,w:2},
+    {x:65,y:11,w:2},{x:67,y:9,w:2},{x:69,y:7,w:2},
+    {x:72,y:10,w:2},{x:74,y:8,w:2},
+    {x:79,y:11,w:2},{x:81,y:9,w:2},{x:83,y:7,w:2},
+    {x:87,y:10,w:2},{x:89,y:8,w:2},
+    {x:95,y:11,w:2},{x:97,y:9,w:2},{x:99,y:7,w:2},
+    {x:103,y:11,w:2},{x:104,y:10,w:2},{x:105,y:9,w:2},{x:106,y:8,w:2},{x:107,y:7,w:2},
+  ]
+];
+
+// Hittable brick blocks {x,y} in tile coords — at reachable heights
+const BRICK_DEFS=[
+  // World 1
+  [
+    {x:5,y:9},{x:7,y:9},
+    {x:15,y:7},{x:16,y:7},{x:17,y:7},
+    {x:23,y:8},{x:25,y:8},
+    {x:32,y:7},{x:33,y:7},{x:34,y:7},
+    {x:41,y:8},{x:43,y:8},
+    {x:49,y:7},{x:50,y:7},
+    {x:57,y:8},{x:59,y:8},
+    {x:65,y:7},{x:66,y:7},{x:67,y:7},
+    {x:73,y:8},{x:75,y:8},
+    {x:81,y:7},{x:82,y:7},{x:83,y:7},
+    {x:89,y:8},{x:91,y:8},
+    {x:97,y:7},{x:98,y:7},
+  ],
+  // World 2
+  [
+    {x:3,y:7},{x:4,y:7},{x:5,y:7},
+    {x:12,y:7},{x:13,y:7},
+    {x:20,y:6},{x:21,y:6},{x:22,y:6},
+    {x:28,y:7},{x:30,y:7},
+    {x:36,y:6},{x:37,y:6},
+    {x:44,y:7},{x:45,y:7},{x:46,y:7},
+    {x:52,y:6},{x:54,y:6},
+    {x:60,y:7},{x:62,y:7},
+    {x:68,y:6},{x:69,y:6},{x:70,y:6},
+    {x:76,y:7},{x:78,y:7},
+    {x:84,y:6},{x:85,y:6},
+    {x:92,y:7},{x:94,y:7},
+  ],
+  // World 3
+  [
+    {x:2,y:7},{x:3,y:7},{x:4,y:7},
+    {x:10,y:7},{x:11,y:7},
+    {x:17,y:6},{x:18,y:6},{x:19,y:6},
+    {x:23,y:7},{x:24,y:7},
+    {x:29,y:6},{x:30,y:6},
+    {x:35,y:5},{x:36,y:5},{x:37,y:5},
+    {x:41,y:6},{x:43,y:6},
+    {x:47,y:6},{x:48,y:6},{x:49,y:6},
+    {x:53,y:7},{x:55,y:7},
+    {x:59,y:6},{x:61,y:6},
+    {x:66,y:5},{x:67,y:5},{x:68,y:5},
+    {x:73,y:6},{x:75,y:6},
+    {x:80,y:6},{x:81,y:6},{x:82,y:6},
+    {x:88,y:7},{x:90,y:7},
+    {x:96,y:6},{x:98,y:6},
+  ]
+];
+
+// Pipes: {x, h} — x in tile coords, must be on ground segment
+const PIPE_DEFS=[
+  [{x:8,h:2},{x:23,h:3},{x:36,h:2},{x:50,h:2},{x:58,h:3},{x:66,h:2},{x:74,h:2},{x:82,h:3},{x:90,h:2},{x:98,h:2}],
+  [{x:5,h:2},{x:13,h:3},{x:21,h:2},{x:29,h:3},{x:37,h:2},{x:45,h:2},{x:53,h:3},{x:61,h:2},{x:69,h:3},{x:77,h:2},{x:85,h:2},{x:93,h:2}],
+  [{x:3,h:2},{x:10,h:3},{x:17,h:2},{x:23,h:2},{x:30,h:3},{x:35,h:2},{x:41,h:2},{x:47,h:3},{x:53,h:2},{x:59,h:2},{x:63,h:3},{x:67,h:2},{x:73,h:2},{x:80,h:3},{x:88,h:2},{x:96,h:2}]
+];
+
+// Moving platforms: {x,y,w,dx,range} in pixel coords (y,x) or tile (converted)
+const MOV_DEFS=[
+  [{x:13,y:10,w:3,dx:1.2,r:80},{x:45,y:9,w:3,dx:-1.3,r:90},{x:63,y:8,w:3,dx:1.4,r:70},{x:85,y:9,w:3,dx:-1.2,r:80}],
+  [{x:11,y:10,w:2,dx:1.5,r:70},{x:27,y:9,w:2,dx:-1.5,r:60},{x:43,y:8,w:2,dx:1.6,r:70},{x:59,y:9,w:2,dx:-1.4,r:65},{x:75,y:8,w:2,dx:1.5,r:70},{x:91,y:9,w:2,dx:-1.5,r:60}],
+  [{x:8,y:10,w:2,dx:1.8,r:55},{x:16,y:9,w:2,dx:-2,r:50},{x:25,y:8,w:2,dx:2,r:55},{x:34,y:9,w:2,dx:-1.8,r:50},{x:42,y:8,w:2,dx:2,r:55},{x:51,y:9,w:2,dx:-2,r:50},{x:60,y:8,w:2,dx:1.8,r:55},{x:70,y:9,w:2,dx:-2,r:50},{x:80,y:8,w:2,dx:2,r:55},{x:90,y:9,w:2,dx:-1.8,r:50}]
+];
+
+// ── BUILD WORLD ────────────────────────────────────────────────────────
+function buildWorld(wi){
+  platforms=[];bricks=[];pipes=[];movPlats=[];enemies=[];coins=[];particles=[];
+  camX=0;
+
+  const W_=WORLDS[wi];
+  const diff=W_.diff;
+
+  // Ground tiles
+  for(let seg of GROUND_SEGS[wi]){
+    let [x1,x2,ty]=seg;
+    for(let x=x1;x<=x2;x++){
+      platforms.push({x:x*T,y:ty*T,w:T,h:T,type:'ground',wi});
+      for(let y=ty+1;y<=16;y++)
+        platforms.push({x:x*T,y:y*T,w:T,h:T,type:'fill',wi});
+    }
+  }
+
+  // Floating stone platforms (NOT hittable, just solid)
+  for(let fp of FLOAT_PLATS[wi]){
+    for(let i=0;i<fp.w;i++)
+      platforms.push({x:(fp.x+i)*T,y:fp.y*T,w:T,h:T,type:'stone',wi});
+  }
+
+  // Hittable brick blocks — stored separately
+  for(let bd of BRICK_DEFS[wi]){
+    bricks.push({x:bd.x*T,y:bd.y*T,w:T,h:T,active:true,hitAnim:0,hasCoin:Math.random()<0.45,wi});
+  }
+
+  // Pipes — validate they land on a ground segment
+  for(let pd of PIPE_DEFS[wi]){
+    // Check that tile pd.x is on a ground segment
+    let onGround=GROUND_SEGS[wi].some(([x1,x2])=>pd.x>=x1&&pd.x+1<=x2);
+    if(!onGround)continue;
+    let py=H-T*(pd.h+1);
+    pipes.push({x:pd.x*T,y:py,w:T*2,h:pd.h*T,wi});
+    for(let i=0;i<pd.h;i++)
+      platforms.push({x:pd.x*T,y:py+i*T,w:T*2,h:T,type:'pipe',wi});
+  }
+
+  // Moving platforms
+  for(let md of MOV_DEFS[wi]){
+    let sx=md.x*T, sy=md.y*T;
+    movPlats.push({x:sx,y:sy,w:md.w*T,h:10,dx:md.dx,startX:sx,range:md.r,wi});
+  }
+
+  // Enemies — placed on ground segments, spread out
+  const enemyCount=10+diff*5;
+  for(let i=0;i<enemyCount;i++){
+    // Pick a position well ahead of spawn
+    let ex=400+(i*(3800/enemyCount))+Math.random()*60;
+    // Find the highest solid tile at this X
+    let groundY=null;
+    for(let pl of platforms){
+      if(pl.type==='fill'||pl.type==='pipe')continue;
+      if(ex>=pl.x&&ex<pl.x+pl.w){
+        if(groundY===null||pl.y<groundY)groundY=pl.y;
+      }
+    }
+    if(groundY===null)continue;
+    let et=ETYPES[Math.floor(Math.random()*Math.min(1+diff,ETYPES.length))];
+    let spd=et.spd*(0.8+diff*0.15)*(Math.random()<0.5?1:-1);
+    enemies.push({
+      x:ex-et.r, y:groundY-et.r*2,
+      w:et.r*2,  h:et.r*2,
+      vx:spd,    vy:0,
+      r:et.r,    col:et.col, pts:et.pts, shape:et.shape, name:et.name,
+      dead:false, onGround:false, animT:Math.random()*10
+    });
+  }
+
+  // Coins — above brick blocks + above float platforms
+  const coinLabels=['ATP','ADN','ARN','H₂O','O₂','CO₂','NAD','FAD','GTP','RNA'];
+  for(let b of bricks){
+    if(Math.random()<0.55)
+      coins.push({x:b.x+T/2,y:b.y-T*1.2,col:W_.coin,label:coinLabels[Math.floor(Math.random()*coinLabels.length)],collected:false,animT:Math.random()*10});
+  }
+  for(let fp of FLOAT_PLATS[wi]){
+    if(Math.random()<0.35){
+      let tx=(fp.x+Math.floor(fp.w/2))*T+T/2;
+      let ty=fp.y*T-T*1.2;
+      coins.push({x:tx,y:ty,col:W_.coin,label:coinLabels[Math.floor(Math.random()*coinLabels.length)],collected:false,animT:Math.random()*10});
+    }
+  }
+}
+
+// ── PLAYER ────────────────────────────────────────────────────────────
+function mkPlayer(){
+  // Hitbox: 18×28, starts 2 tiles above ground
+  return{x:80,y:(14*T)-T*3,vx:0,vy:0,w:18,h:28,onGround:false,dir:1,walkFrame:0,frameTimer:0,riding:null};
+}
+
+// ── RECT COLLISION ────────────────────────────────────────────────────
+function rectsOverlap(a,b){
+  return a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
+}
+
+// ── PARTICLES ─────────────────────────────────────────────────────────
+function spawnPart(x,y,color,text,n=1){
+  if(text){
+    particles.push({x,y,vx:0,vy:-2,life:55,maxLife:55,color,text});
+  } else {
+    for(let i=0;i<n;i++)
+      particles.push({x,y,vx:(Math.random()-0.5)*5,vy:-3+Math.random()*2,life:25,maxLife:25,color,r:2+Math.random()*4});
+  }
+}
+
+// ── UPDATE ────────────────────────────────────────────────────────────
+function update(){
+  let p=player;
+  if(invTimer>0)invTimer--;
+
+  // ── INPUT ──────────────────────────────────────────────────────
+  let moving=false;
+  if(keys['ArrowLeft']||keys['a']){p.vx=-SPD;p.dir=-1;moving=true;}
+  else if(keys['ArrowRight']||keys['d']){p.vx=SPD;p.dir=1;moving=true;}
+  else{p.vx*=0.75;} // friction
+
+  // Jump — only when on ground
+  if((keys['ArrowUp']||keys[' ']||keys['w'])&&p.onGround){
+    p.vy=JUMP;p.onGround=false;
+  }
+  // Variable jump height (let go of jump key to cut jump short)
+  if(p.vy<0&&!(keys['ArrowUp']||keys[' ']||keys['w'])) p.vy*=0.88;
+
+  // ── WALK ANIMATION ─── only tick when actually moving on ground ──
+  if(moving&&p.onGround){
+    p.frameTimer++;
+    if(p.frameTimer>=7){p.frameTimer=0;p.walkFrame=(p.walkFrame+1)%4;}
+  } else if(!moving||!p.onGround){
+    // Slow down frame or hold mid-air pose
+    p.frameTimer=0;
+    if(!p.onGround) p.walkFrame=1; // mid-air: legs together
+    else p.walkFrame=0;            // standing: legs neutral
+  }
+
+  // ── GRAVITY ─────────────────────────────────────────────────────
+  p.vy+=GRAV;
+  if(p.vy>MAX_VY)p.vy=MAX_VY;
+
+  // ── PHYSICS: separate X and Y, proper Mario-style ───────────────
+  // --- MOVE X ---
+  p.x+=p.vx;
+  let allSolid=solidList();
+  for(let pl of allSolid){
+    if(!rectsOverlap({x:p.x,y:p.y+2,w:p.w,h:p.h-4},pl))continue; // slight Y inset avoids corner catches
+    if(p.vx>0){p.x=pl.x-p.w;}
+    else if(p.vx<0){p.x=pl.x+pl.w;}
+    p.vx=0;
+  }
+  // Moving plat X block
+  for(let mp of movPlats){
+    if(!rectsOverlap({x:p.x,y:p.y+2,w:p.w,h:p.h-4},{x:mp.x,y:mp.y,w:mp.w,h:mp.h}))continue;
+    if(p.vx>0)p.x=mp.x-p.w;
+    else if(p.vx<0)p.x=mp.x+mp.w;
+    p.vx=0;
+  }
+
+  // --- MOVE Y ---
+  p.y+=p.vy;
+  p.onGround=false;
+  p.riding=null;
+
+  for(let pl of allSolid){
+    if(!rectsOverlap({x:p.x+2,y:p.y,w:p.w-4,h:p.h},pl))continue; // slight X inset
+    if(p.vy>0){
+      // Landing on top
+      if(p.y+p.h-p.vy<=pl.y+6){
+        p.y=pl.y-p.h; p.vy=0; p.onGround=true;
+      }
+    } else if(p.vy<0){
+      // Hitting underside
+      if(p.y-p.vy>=pl.y+pl.h-6){
+        p.y=pl.y+pl.h; p.vy=0;
+        // Hit brick?
+        let br=bricks.find(b=>b.active&&b.x===pl.x&&b.y===pl.y);
+        if(br){hitBrick(br);}
+      }
+    }
+  }
+
+  // Moving platforms Y
+  for(let mp of movPlats){
+    if(!rectsOverlap({x:p.x+2,y:p.y,w:p.w-4,h:p.h},{x:mp.x,y:mp.y,w:mp.w,h:mp.h}))continue;
+    if(p.vy>=0&&p.y+p.h-p.vy<=mp.y+mp.h+4){
+      p.y=mp.y-p.h; p.vy=0; p.onGround=true; p.riding=mp;
+    }
+  }
+  if(p.riding) p.x+=p.riding.dx;
+
+  // Clamp left edge
+  if(p.x<0){p.x=0;p.vx=0;}
+
+  // Fall into void → respawn
+  if(p.y>H+80){takeDamage();resetPlayerPos();}
+
+  // Camera: smooth follow, never less than 0
+  let tgt=p.x-W*0.38;
+  if(tgt<0)tgt=0;
+  camX+=(tgt-camX)*0.12;
+
+  // ── UPDATE MOVING PLATFORMS ─────────────────────────────────────
+  for(let mp of movPlats){
+    mp.x+=mp.dx;
+    if(mp.x<mp.startX-mp.range||mp.x>mp.startX+mp.range) mp.dx*=-1;
+  }
+
+  // ── UPDATE ENEMIES ──────────────────────────────────────────────
+  let allE=solidList();
+  for(let e of enemies){
+    if(e.dead)continue;
+    e.animT+=0.07;
+    if(Math.abs(e.x-p.x)>W+100)continue; // skip off-screen
+
+    e.vy+=GRAV*0.85; if(e.vy>12)e.vy=12;
+
+    // X movement
+    e.x+=e.vx;
+    // Wall check X
+    for(let pl of allE){
+      if(!rectsOverlap({x:e.x,y:e.y+2,w:e.w,h:e.h-4},pl))continue;
+      e.vx*=-1; e.x+=e.vx*2;
+    }
+
+    // Y movement
+    e.y+=e.vy;
+    e.onGround=false;
+    for(let pl of allE){
+      if(!rectsOverlap({x:e.x+2,y:e.y,w:e.w-4,h:e.h},pl))continue;
+      if(e.vy>0&&e.y+e.h-e.vy<=pl.y+8){
+        e.y=pl.y-e.h; e.vy=0; e.onGround=true;
+      } else if(e.vy<0){
+        e.y=pl.y+pl.h; e.vy=0;
+      }
+    }
+
+    // Edge detection — turn around at ledge
+    if(e.onGround){
+      let probeX=e.vx>0?e.x+e.w+2:e.x-4;
+      let onEdge=!platforms.some(pl=>(pl.type==='ground'||pl.type==='stone')&&probeX>=pl.x&&probeX<=pl.x+pl.w&&Math.abs(pl.y-(e.y+e.h))<8);
+      if(onEdge)e.vx*=-1;
+    }
+
+    if(e.y>H+80){e.dead=true;continue;}
+
+    // ── PLAYER ↔ ENEMY collision ──────────────────────────────
+    if(invTimer>0)continue;
+    let pBox={x:p.x+2,y:p.y+2,w:p.w-4,h:p.h-4};
+    let eBox={x:e.x+3,y:e.y+3,w:e.w-6,h:e.h-6};
+    if(!rectsOverlap(pBox,eBox))continue;
+    // Stomp: player falling, feet above enemy center
+    if(p.vy>0&&p.y+p.h<e.y+e.h*0.6){
+      e.dead=true;
+      score+=e.pts;
+      spawnPart(e.x+e.r,e.y,'#fff','+'+e.pts);
+      spawnPart(e.x+e.r,e.y+e.r,e.col,null,6);
+      p.vy=-10; // bounce
+    } else {
+      takeDamage();
+    }
+  }
+
+  // ── COINS ───────────────────────────────────────────────────────
+  for(let c of coins){
+    if(c.collected)continue;
+    c.animT+=0.06;
+    let cBox={x:c.x-10,y:c.y-10,w:20,h:20};
+    let pBox={x:p.x,y:p.y,w:p.w,h:p.h};
+    if(!rectsOverlap(pBox,cBox))continue;
+    c.collected=true;
+    score+=50;
+    spawnPart(c.x,c.y,c.col,'+50');
+  }
+
+  // ── GOAL ────────────────────────────────────────────────────────
+  if(p.x+p.w>116*T){
+    if(worldIndex<2){
+      score+=1000;
+      worldIndex++;
+      showBanner(worldIndex);
+      buildWorld(worldIndex);
+      player=mkPlayer();
+    } else {
+      gameState='win';
+      document.getElementById('finalScore').textContent='Puntuación: '+score+' pts';
+      showScreen('winScreen');
+    }
+  }
+}
+
+function solidList(){
+  return [...platforms,...bricks.filter(b=>b.active)];
+}
+
+function hitBrick(br){
+  br.hitAnim=12;
+  if(br.hasCoin){
+    score+=50;
+    spawnPart(br.x+T/2,br.y-4,WORLDS[worldIndex].coin,'+50');
+    br.hasCoin=false;
+  } else {
+    br.active=false;
+    spawnPart(br.x+T/2,br.y,WORLDS[worldIndex].brick,null,5);
+  }
+}
+
+function resetPlayerPos(){
+  player.x=Math.max(80,camX+80);
+  player.y=(14*T)-T*4;
+  player.vx=0;player.vy=0;
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// DRAW
+// ═══════════════════════════════════════════════════════════════════════
+
+function loop(){
+  if(gameState!=='playing')return;
+  rafId=requestAnimationFrame(loop);
+  update();
+  drawAll();
+}
+
+function drawAll(){
+  drawBg();
+  // Draw tiles (skip far offscreen)
+  for(let pl of platforms) drawTile(pl.x-camX,pl.y,pl.type,pl.wi);
+  drawPipes();
+  drawMovPlats();
+  drawBricks();
+  drawCastle();
+  for(let c of coins) drawCoin(c);
+  for(let e of enemies) drawEnemy(e);
+  drawPlayer();
+  drawParticles();
+  drawHUD();
+}
+
+// ── BACKGROUND ────────────────────────────────────────────────────────
+function drawBg(){
+  let w=WORLDS[worldIndex];
+  let g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,w.sky[0]);g.addColorStop(1,w.sky[1]);
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+
+  if(worldIndex===0){
+    // Cell organelles
+    ctx.globalAlpha=0.06;ctx.fillStyle='#00ff88';
+    for(let i=0;i<7;i++){let bx=((i*193+camX*0.04)%1400+W)%W,by=50+i*42;ctx.beginPath();ctx.ellipse(bx,by,28+i*4,18+i*2,i*0.4,0,Math.PI*2);ctx.fill();}
+    ctx.globalAlpha=0.25;ctx.fillStyle='rgba(180,255,200,0.4)';
+    for(let i=0;i<35;i++){let sx=((i*137+camX*0.07)%(W+80)+W)%W,sy=20+((i*67)%(H*0.5));ctx.fillRect(sx,sy,1.5,1.5);}
+  } else if(worldIndex===1){
+    ctx.globalAlpha=0.05;ctx.strokeStyle='#cc44ff';ctx.lineWidth=1;
+    for(let i=0;i<5;i++){let x1=((i*200+camX*0.03)%W+W)%W;for(let j=0;j<4;j++){ctx.beginPath();ctx.moveTo(x1,50+j*80);ctx.lineTo(x1+70,90+j*65);ctx.stroke();}}
+    ctx.globalAlpha=0.3;ctx.fillStyle='rgba(190,130,255,0.35)';
+    for(let i=0;i<35;i++){let sx=((i*137+camX*0.09)%(W+80)+W)%W,sy=20+((i*67)%(H*0.5));ctx.fillRect(sx,sy,1.5,1.5);}
+  } else {
+    ctx.globalAlpha=0.07;ctx.fillStyle='#ffcc44';
+    for(let i=0;i<5;i++){let bx=((i*220+camX*0.03)%W+W)%W;ctx.beginPath();ctx.moveTo(bx,H);ctx.lineTo(bx+18,H-55);ctx.lineTo(bx+36,H);ctx.fill();}
+  }
+  ctx.globalAlpha=1;
+}
+
+// ── TILE DRAW ─────────────────────────────────────────────────────────
+function drawTile(px,py,type,wi){
+  if(px>W+T||px+T<0)return;
+  if(py>H+T||py+T<0)return;
+  let w=WORLDS[wi];
+  if(type==='ground'){
+    ctx.fillStyle=w.ground;ctx.fillRect(px,py,T,T);
+    ctx.fillStyle=w.groundTop;ctx.fillRect(px,py,T,5);
+    ctx.strokeStyle='rgba(0,0,0,0.12)';ctx.lineWidth=0.5;ctx.strokeRect(px,py,T,T);
+  } else if(type==='fill'){
+    ctx.fillStyle=w.stone;ctx.fillRect(px,py,T,T);
+    ctx.strokeStyle='rgba(0,0,0,0.1)';ctx.lineWidth=0.5;ctx.strokeRect(px,py,T,T);
+  } else if(type==='stone'){
+    // Floating platform tile
+    ctx.fillStyle=w.stone;ctx.fillRect(px,py,T,T);
+    ctx.fillStyle=w.groundTop;ctx.fillRect(px,py,T,4);
+    ctx.strokeStyle='rgba(0,0,0,0.18)';ctx.lineWidth=1;ctx.strokeRect(px,py,T,T);
+    // Molecule dot
+    ctx.fillStyle=w.accent+'33';ctx.beginPath();ctx.arc(px+T/2,py+T/2,4,0,Math.PI*2);ctx.fill();
+  }
+}
+
+// ── PIPES ─────────────────────────────────────────────────────────────
+function drawPipes(){
+  let w=WORLDS[worldIndex];
+  for(let p of pipes){
+    let px=p.x-camX;
+    if(px>W+T*3||px+p.w<-T)continue;
+    // Body
+    ctx.fillStyle=w.pipe;ctx.fillRect(px+3,p.y+T,p.w-6,p.h);
+    // Head (wider cap)
+    ctx.fillStyle=w.pipe;ctx.fillRect(px-3,p.y,p.w+6,T);
+    // Dark left/right shading
+    ctx.fillStyle=w.pipeDark;
+    ctx.fillRect(px+3,p.y+T,5,p.h);
+    ctx.fillRect(px+p.w-8,p.y+T,5,p.h);
+    ctx.fillRect(px-3,p.y,5,T);
+    ctx.fillRect(px+p.w-2,p.y,5,T);
+    // Shine
+    ctx.fillStyle='rgba(255,255,255,0.14)';ctx.fillRect(px+8,p.y+T+5,5,p.h-10);
+    ctx.fillRect(px+2,p.y+5,5,T-10);
+    // Label
+    ctx.fillStyle=w.accent;ctx.font='bold 8px monospace';ctx.textAlign='center';
+    ctx.fillText(worldIndex===0?'ARN':(worldIndex===1?'DNA':'RNAm'),px+p.w/2,p.y+T*0.7);
+    ctx.textAlign='left';
+  }
+}
+
+// ── BRICK BLOCKS (❓ hittable) ─────────────────────────────────────────
+function drawBricks(){
+  let w=WORLDS[worldIndex];
+  for(let b of bricks){
+    if(!b.active)continue;
+    let px=b.x-camX;
+    if(px>W+T||px<-T)continue;
+    let off=b.hitAnim>0?-Math.sin((12-b.hitAnim)/12*Math.PI)*5:0;
+    if(b.hitAnim>0)b.hitAnim--;
+    let py=b.y+off;
+    // Block body
+    ctx.fillStyle=b.hasCoin?'#b87800':'#6a4000';
+    ctx.fillRect(px,py,T,T);
+    // Bright inner face
+    ctx.fillStyle=b.hasCoin?'#e8a000':'#8a5800';
+    ctx.fillRect(px+3,py+3,T-6,T-6);
+    // Border
+    ctx.strokeStyle=b.hasCoin?'#ffcc44':'#aa8844';ctx.lineWidth=2;
+    ctx.strokeRect(px+1,py+1,T-2,T-2);
+    // Symbol
+    ctx.fillStyle=b.hasCoin?'#fff':'rgba(255,255,255,0.6)';
+    ctx.font=`bold ${T-10}px monospace`;ctx.textAlign='center';
+    ctx.fillText(b.hasCoin?'?':'✕',px+T/2,py+T-5);
+    ctx.textAlign='left';
+  }
+}
+
+// ── MOVING PLATFORMS ──────────────────────────────────────────────────
+function drawMovPlats(){
+  let w=WORLDS[worldIndex];
+  for(let mp of movPlats){
+    let px=mp.x-camX;
+    if(px>W+mp.w||px+mp.w<0)continue;
+    // Platform body
+    ctx.fillStyle=w.stone;ctx.fillRect(px,mp.y,mp.w,mp.h);
+    ctx.fillStyle=w.groundTop;ctx.fillRect(px,mp.y,mp.w,3);
+    // DNA dots
+    for(let i=0;i<Math.floor(mp.w/16);i++){
+      let t2=Date.now()*0.003+i;
+      ctx.fillStyle=i%2?w.accent:'#fff';ctx.globalAlpha=0.55;
+      ctx.beginPath();ctx.arc(px+8+i*16,mp.y+mp.h/2+Math.sin(t2)*3,3,0,Math.PI*2);ctx.fill();
+    }
+    ctx.globalAlpha=1;
+  }
+}
+
+// ── ENEMY ─────────────────────────────────────────────────────────────
+function drawEnemy(e){
+  if(e.dead)return;
+  let ex=e.x-camX;
+  if(ex>W+50||ex+e.w<-50)return;
+  let t=e.animT;
+  let cx=ex+e.r, cy=e.y+e.r; // center
+
+  ctx.save();
+  ctx.translate(cx,cy);
+  if(e.vx<0)ctx.scale(-1,1);
+
+  if(e.shape==='ellipse'){
+    // Bacteria
+    ctx.fillStyle=e.col;
+    ctx.beginPath();ctx.ellipse(0,0,e.r,e.r*0.7,0,0,Math.PI*2);ctx.fill();
+    // Flagella
+    ctx.strokeStyle=e.col;ctx.lineWidth=2;
+    for(let i=0;i<3;i++){
+      let oy=i*7-7;
+      ctx.beginPath();ctx.moveTo(e.r,oy);
+      ctx.quadraticCurveTo(e.r+12,oy+Math.sin(t+i)*5,e.r+20,oy+Math.sin(t+i+1)*5);
+      ctx.stroke();
+    }
+    // Eyes
+    ctx.fillStyle='#000';ctx.beginPath();ctx.arc(-4,-2,2.5,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(-3,-3,1,0,Math.PI*2);ctx.fill();
+  } else if(e.shape==='spike'){
+    // Virus
+    ctx.fillStyle=e.col;ctx.beginPath();ctx.arc(0,0,e.r,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle=e.col;ctx.lineWidth=2.5;
+    for(let i=0;i<10;i++){
+      let a=i/10*Math.PI*2+t*0.4;
+      ctx.beginPath();ctx.moveTo(Math.cos(a)*e.r,Math.sin(a)*e.r);
+      ctx.lineTo(Math.cos(a)*(e.r+8),Math.sin(a)*(e.r+8));ctx.stroke();
+    }
+    ctx.fillStyle='#000';ctx.beginPath();ctx.arc(-3,-2,2.5,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(-2,-3,1,0,Math.PI*2);ctx.fill();
+  } else {
+    // Star patógeno
+    ctx.fillStyle=e.col;ctx.beginPath();
+    for(let i=0;i<12;i++){
+      let a=i/12*Math.PI*2+t*0.2;
+      let r=i%2===0?e.r:e.r*0.5;
+      if(i===0)ctx.moveTo(Math.cos(a)*r,Math.sin(a)*r);
+      else ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r);
+    }
+    ctx.closePath();ctx.fill();
+    ctx.fillStyle='#000';ctx.beginPath();ctx.arc(-3,-2,2.5,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(-2,-3,1,0,Math.PI*2);ctx.fill();
+  }
+  ctx.restore();
+
+  // Name label under enemy
+  ctx.fillStyle='rgba(0,0,0,0.6)';ctx.fillRect(ex,e.y+e.h+1,e.w,12);
+  ctx.fillStyle='#fff';ctx.font='7px monospace';ctx.textAlign='center';
+  ctx.fillText(e.name,ex+e.r,e.y+e.h+10);ctx.textAlign='left';
+}
+
+// ── PLAYER ────────────────────────────────────────────────────────────
+function drawPlayer(){
+  let p=player;
+  let px=p.x-camX, py=p.y;
+  ctx.save();
+  ctx.translate(px+p.w/2, py+p.h/2);
+  if(p.dir<0) ctx.scale(-1,1);
+
+  // Walk cycle: 4 frames, legs alternate
+  // frame 0 = neutral, 1 = left forward, 2 = neutral, 3 = right forward
+  let legAngle=0, armAngle=0;
+  if(!p.onGround){
+    // In air: legs slightly apart, arms up
+    legAngle=14;armAngle=35;
+  } else {
+    const legAngles=[0,20,0,-20];
+    const armAngles=[0,18,0,-18];
+    legAngle=legAngles[p.walkFrame];
+    armAngle=armAngles[p.walkFrame];
+  }
+
+  // Shadow on ground
+  ctx.fillStyle='rgba(0,0,0,0.18)';
+  ctx.beginPath();ctx.ellipse(0,p.h/2+3,9,3,0,0,Math.PI*2);ctx.fill();
+
+  // Legs (draw behind body)
+  ctx.fillStyle='#2255aa';
+  // Left leg
+  ctx.save();ctx.translate(-4,8);ctx.rotate(legAngle*Math.PI/180);
+  ctx.fillRect(-3,0,6,12);
+  ctx.fillStyle='#111';ctx.fillRect(-4,10,9,4); // shoe
+  ctx.restore();
+  // Right leg
+  ctx.save();ctx.translate(4,8);ctx.rotate(-legAngle*Math.PI/180);
+  ctx.fillStyle='#2255aa';ctx.fillRect(-3,0,6,12);
+  ctx.fillStyle='#111';ctx.fillRect(-4,10,9,4); // shoe
+  ctx.restore();
+
+  // Lab coat body
+  ctx.fillStyle='#e8eaf6';ctx.fillRect(-8,-8,16,20);
+  // Lapel / collar
+  ctx.fillStyle='#c5cae9';ctx.fillRect(-3,-8,6,5);
+  // Buttons
+  ctx.fillStyle='#3f51b5';
+  for(let i=0;i<3;i++) ctx.fillRect(-1,-4+i*6,2,2);
+
+  // Arms
+  ctx.fillStyle='#e8eaf6';
+  // Left arm
+  ctx.save();ctx.translate(-9,-3);ctx.rotate(-armAngle*Math.PI/180);
+  ctx.fillRect(-3,0,6,11);
+  ctx.fillStyle='#f5c887';ctx.beginPath();ctx.arc(0,12,3.5,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+  // Right arm
+  ctx.save();ctx.translate(9,-3);ctx.rotate(armAngle*Math.PI/180);
+  ctx.fillStyle='#e8eaf6';ctx.fillRect(-3,0,6,11);
+  ctx.fillStyle='#f5c887';ctx.beginPath();ctx.arc(0,12,3.5,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+
+  // Head
+  ctx.fillStyle='#f5c887';ctx.fillRect(-7,-16,14,14);
+  // Hair
+  ctx.fillStyle='#2a1800';ctx.fillRect(-7,-16,14,5);
+  ctx.fillRect(-8,-15,3,9);
+  // Glasses frames
+  ctx.strokeStyle='#444';ctx.lineWidth=1.2;
+  ctx.strokeRect(-6,-11,5,4);ctx.strokeRect(1,-11,5,4);
+  ctx.beginPath();ctx.moveTo(-1,-9);ctx.lineTo(1,-9);ctx.stroke();
+  // Eyes behind glasses
+  ctx.fillStyle='#111';ctx.fillRect(-5,-10,2,2);ctx.fillRect(2,-10,2,2);
+  // Mouth
+  ctx.strokeStyle='#a05030';ctx.lineWidth=1;
+  ctx.beginPath();ctx.arc(0,-5,3,0.3,Math.PI-0.3);ctx.stroke();
+
+  // Invincibility flash
+  if(invTimer>0&&Math.floor(invTimer/4)%2===0){
+    ctx.globalAlpha=0.28;ctx.fillStyle='#ffffff';
+    ctx.fillRect(-10,-18,20,42);ctx.globalAlpha=1;
+  }
+  ctx.restore();
+}
+
+// ── COIN ──────────────────────────────────────────────────────────────
+function drawCoin(c){
+  if(c.collected)return;
+  let cx=c.x-camX, cy=c.y+Math.sin(c.animT*2)*3;
+  if(cx>W+30||cx<-30)return;
+  ctx.save();
+  // Glow
+  let g=ctx.createRadialGradient(cx,cy,2,cx,cy,12);
+  g.addColorStop(0,c.col);g.addColorStop(1,c.col+'00');
+  ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,13,0,Math.PI*2);ctx.fill();
+  // Coin circle
+  ctx.fillStyle=c.col;ctx.beginPath();ctx.arc(cx,cy,8,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,0.45)';ctx.lineWidth=1.5;ctx.stroke();
+  // Label
+  ctx.fillStyle='rgba(0,0,0,0.65)';ctx.font='bold 5px monospace';ctx.textAlign='center';
+  ctx.fillText(c.label,cx,cy+2);ctx.textAlign='left';
+  ctx.restore();
+}
+
+// ── CASTLE ────────────────────────────────────────────────────────────
+function drawCastle(){
+  let cx=116*T-camX, cy=H-T*7;
+  if(cx>W+200||cx+T*6<-200)return;
+  let w=WORLDS[worldIndex];
+  let t=Date.now();
+  // Base
+  ctx.fillStyle=w.stone;ctx.fillRect(cx,cy+T*2,T*6,T*5);
+  // Battlements
+  for(let i=0;i<7;i++) if(i%2===0) ctx.fillRect(cx+i*T*0.85,cy+T,T*0.8,T);
+  // Door
+  ctx.fillStyle='#000';ctx.fillRect(cx+T*2,cy+T*5,T*2,T*2);
+  ctx.beginPath();ctx.arc(cx+T*3,cy+T*5,T,Math.PI,0);ctx.fill();
+  // Windows
+  ctx.fillRect(cx+T*0.5,cy+T*3,T*0.8,T*0.8);
+  ctx.fillRect(cx+T*4.5,cy+T*3,T*0.8,T*0.8);
+  // Tower
+  ctx.fillStyle=w.stone;ctx.fillRect(cx+T*2.2,cy-T*2,T*1.6,T*4);
+  for(let i=0;i<3;i++) if(i%2===0) ctx.fillRect(cx+T*2.2+i*T*0.5,cy-T*2.5,T*0.45,T*0.5);
+  // Flagpole
+  ctx.strokeStyle='#aaa';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(cx+T*3,cy-T*2.5);ctx.lineTo(cx+T*3,cy-T*4.5);ctx.stroke();
+  // Flag
+  let fo=Math.sin(t*0.003)*5;
+  ctx.fillStyle=w.accent;ctx.beginPath();ctx.moveTo(cx+T*3,cy-T*4.5);
+  ctx.quadraticCurveTo(cx+T*4+fo,cy-T*3.5+fo*0.5,cx+T*3,cy-T*2.5);ctx.closePath();ctx.fill();
+  // DNA
+  for(let i=0;i<6;i++){let at=t*0.002+i;ctx.fillStyle=i%2?w.accent:'#fff';ctx.beginPath();ctx.arc(cx+T*3+Math.sin(at)*8,cy-T+i*T*0.4,3,0,Math.PI*2);ctx.fill();}
+  // Sign
+  ctx.fillStyle=w.accent;ctx.font='bold 9px monospace';ctx.textAlign='center';
+  ctx.fillText('CASTILLO DEL ADN',cx+T*3,cy-T*5);ctx.textAlign='left';
+}
+
+// ── PARTICLES ─────────────────────────────────────────────────────────
+function drawParticles(){
+  particles=particles.filter(p=>{
+    p.life--;p.x+=p.vx;p.y+=p.vy;p.vy+=0.1;
+    ctx.globalAlpha=p.life/p.maxLife;
+    ctx.fillStyle=p.color;
+    if(p.text){
+      ctx.font='bold 12px monospace';ctx.textAlign='center';
+      ctx.fillText(p.text,p.x-camX,p.y);ctx.textAlign='left';
+    } else {
+      ctx.beginPath();ctx.arc(p.x-camX,p.y,p.r,0,Math.PI*2);ctx.fill();
+    }
+    ctx.globalAlpha=1;
+    return p.life>0;
+  });
+}
+
+// ── HUD ───────────────────────────────────────────────────────────────
+function drawHUD(){
+  // Bar
+  ctx.fillStyle='rgba(0,0,0,0.65)';ctx.fillRect(0,0,W,36);
+  // Hearts
+  for(let i=0;i<3;i++){ctx.font='20px serif';ctx.fillText(i<lives?'❤':'🖤',10+i*30,26);}
+  // Score
+  ctx.fillStyle='#ffee44';ctx.font='bold 14px monospace';
+  ctx.fillText('PUNTOS: '+score,105,24);
+  // Progress
+  let prog=Math.min((player.x)/(116*T),1);
+  ctx.fillStyle='rgba(255,255,255,0.1)';ctx.fillRect(310,10,200,14);
+  ctx.fillStyle=WORLDS[worldIndex].accent;ctx.fillRect(310,10,200*prog,14);
+  ctx.strokeStyle='rgba(255,255,255,0.3)';ctx.lineWidth=1;ctx.strokeRect(310,10,200,14);
+  ctx.font='9px serif';ctx.fillText('🏰',514,24);
+  // World name
+  ctx.textAlign='right';
+  ctx.fillStyle=WORLDS[worldIndex].accent;ctx.font='bold 10px monospace';
+  ctx.fillText(WORLDS[worldIndex].name,W-6,22);ctx.textAlign='left';
+  // Coins
+  let col=coins.filter(c=>c.collected).length;
+  ctx.fillStyle='#ddcc00';ctx.font='10px monospace';ctx.textAlign='right';
+  ctx.fillText('🔬 '+col+'/'+coins.length,W-6,36);ctx.textAlign='left';
+}
+
+// ── HELPERS ───────────────────────────────────────────────────────────
+function takeDamage(){
+  if(invTimer>0)return;
+  lives--;invTimer=110;
+  spawnPart(player.x+player.w/2,player.y,'#ff3355','¡Auch!');
+  if(lives<=0){
+    gameState='lose';
+    document.getElementById('loseScore').textContent='Puntuación: '+score+' pts';
+    showScreen('loseScreen');
+  }
+}
+
+function showBanner(wi){
+  let el=document.getElementById('worldTitle');
+  el.innerHTML=WORLDS[wi].name+'<br><span style="font-size:15px;color:#aaffdd">¡Nuevo mundo!</span>';
+  el.style.opacity='1';
+  setTimeout(()=>el.style.opacity='0',2800);
+}
+
+function showScreen(id){
+  ['startScreen','winScreen','loseScreen'].forEach(s=>{
+    document.getElementById(s).style.display=s===id?'flex':'none';
+  });
+  document.getElementById('overlay').style.display='flex';
+}
+
+function startGame(){
+  lives=3;score=0;worldIndex=0;invTimer=0;
+  document.getElementById('overlay').style.display='none';
+  buildWorld(0);
+  player=mkPlayer();
+  gameState='playing';
+  if(rafId)cancelAnimationFrame(rafId);
+  loop();
+}
+
+function continueGame(){
+  lives=3;invTimer=0;
+  document.getElementById('overlay').style.display='none';
+  buildWorld(worldIndex);
+  player=mkPlayer();
+  gameState='playing';
+  if(rafId)cancelAnimationFrame(rafId);
+  loop();
+}
+
+// ── INPUT ─────────────────────────────────────────────────────────────
+window.addEventListener('keydown',e=>{
+  keys[e.key]=true;
+  if([' ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))e.preventDefault();
+});
+window.addEventListener('keyup',e=>{keys[e.key]=false;});
+
+// Initial menu draw
+(function initDraw(){
+  let g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0a1a30');g.addColorStop(1,'#0d2a50');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#00ff99';ctx.font='bold 18px monospace';ctx.textAlign='center';
+  ctx.fillText('Presioná INICIAR JUEGO para comenzar',W/2,H/2);ctx.textAlign='left';
+})();
+</script>
+</body>
+</html>
